@@ -1,22 +1,25 @@
-# QCommute — Nested Commutator Engine for Pauli Strings
+# QCommute — Symbolic Liouvillian & Nested Commutator Engine for Pauli Strings
 
-QCommute computes arbitrarily deep nested commutators of the form
+QCommute computes arbitrarily deep nested applications of the Heisenberg / Lindblad
+superoperator $\mathcal{L}^n O$:
 
-$$[H,\,[H,\,\ldots[H,\,O]\ldots]]$$
+$$\mathcal{L}\bullet = [H,\,\bullet] + \frac{i}{2}\sum_{c}\sum_{j}\bigl[C_j^{(c)},\,\bigl[C_j^{(c)},\,\bullet\bigr]\bigr]$$
 
-where **H** (Hamiltonian) and **O** (observable) are sums of Pauli strings on a
-1-D, 2-D, or 3-D lattice. It can also compute **moments** and **quench
-coefficients** of the resulting operator series, including diskless in-memory
-statistics for the $(n+1)$-th layer and extended quench sequences for polarized
-initial states.
+where **H** (Hamiltonian) and **O** (observable) are translation-invariant sums of
+Pauli strings on a 1-D, 2-D, or 3-D hypercubic lattice, and **$C_j^{(c)}$** are
+optional Hermitian single-site Lindblad jump operators. In closed quantum systems
+($C_j = 0$), $\mathcal{L}^n O$ reduces to the standard $n$-fold nested commutator
+$[H, [H, \ldots [H, O]\ldots]]$.
+
+From the resulting operator series, QCommute evaluates:
+- **squared norms / moments** $\|\mathcal{L}^n O\|^2 = (\mathcal{L}^n O \mid \mathcal{L}^n O)$ (equal to the even autocorrelation moments $\mu_{2n} = (O \mid \mathcal{L}^{2n} O)$ in Hermitian closed systems);
+- **direct autocorrelation moments** $(O \mid \mathcal{L}^n O)$ across both even and odd steps $n$ (essential for dissipative Lindblad dynamics and non-Hermitian observables);
+- **quench coefficients** $\operatorname{tr}(\rho_0 \mathcal{L}^n O)$ for translation-invariant product states, including extended sequences for $z$-polarized initial states and diskless in-RAM statistics for layer $n+1$.
 
 The computation is:
-- **exact** — coefficients are multivariate polynomials in the coupling
-  constants with arbitrary-precision integer entries (GNU MP);
-- **parallelised** — all available CPU cores are used simultaneously;
-- **disk-backed & sharded** — intermediate results are streamed to disk in
-  automatically sharded subdirectories so that multi-terabyte computations
-  exceeding physical RAM and filesystem directory limits remain feasible.
+- **exact** — coefficients are multivariate polynomials in the coupling and dissipation constants with arbitrary-precision integer entries (GNU MP);
+- **parallelised & lazy** — all CPU cores are utilised simultaneously, while GMP polynomial multiplications are deferred lazily until terms pass hash-window or polarization filters;
+- **disk-backed & sharded** — intermediate layers are streamed to disk in automatically sharded subdirectories (`shard_<N>/`) so multi-terabyte runs exceeding physical RAM and ext4 single-directory limits remain feasible.
 
 ### Publications & Citation
 
@@ -74,27 +77,32 @@ Ninja detects which translation units changed and recompiles only those.
 
 ## Quick Start
 
-### 1. Define the problem
+### 1. Define a closed or open quantum lattice model
 
-Create a plain-text input file.  The format is:
+Create a plain-text input file. The general format is:
 
 ```
 H:
 <Pauli string>
 ...
+C:
+<Single-site Pauli operator>
+...
 O:
 <Pauli string>
 ...
 n:
-<number of commutators>
+<number of steps>
+
 ```
 
-Each Pauli string is written as a product of factors; each factor is either a
-polynomial coefficient `[c0,d0,d1,...]` or a single-site Pauli operator
-`Sx(i)`, `Sy(i)`, `Sz(i)` (1-D) or `Sx(i,j)`, … (2-D / 3-D).
+Each term is a product of a polynomial prefactor `[c,d0,d1,...]` and lattice Pauli
+operators `Sx(...)`, `Sy(...)`, `Sz(...)` in 1-D, 2-D, or 3-D. The `C:` section is
+**optional** (zero, one, or multiple `C:` blocks may appear between `H:` and `O:`,
+each defining an independent Hermitian jump channel $C_j^{(c)}$ entering
+$\partial_t A_t = i[H, A_t] - \frac{1}{2}\sum_{c,j}[C_j^{(c)}, [C_j^{(c)}, A_t]]$).
 
-The example file `examples/Comm.txt` defines the **2-D transverse-field Ising
-model** on a square lattice with coupling constant `h0`:
+#### Example A: Closed 2-D transverse-field Ising model (`examples/Comm.txt`)
 
 ```
 H:
@@ -105,48 +113,81 @@ O:
 [1]*Sz(1,1)
 n:
 23
+
 ```
 
-Here `[1,1]` means the monomial `h₀¹` (one factor of h₀), while `[1]` is the
-constant 1.
+Here `[1,1]` denotes the monomial $1 \cdot h_0^1$, while `[1]` is the constant $1$.
 
-### 2. Compute commutators
+#### Example B: Open 1-D tilted-field Ising chain with a single-site Lindblad dissipator
+
+For $H = \sum_j \sigma_j^x \sigma_{j+1}^x + h_x \sum_j \sigma_j^x + h_z \sum_j \sigma_j^z$
+and $C_j = \alpha \sigma_j^z + \beta \sigma_j^x + \beta \sigma_j^y$ with symbolic
+parameters $(h_0, h_1, h_2, h_3) = (h_x, h_z, \alpha, \beta)$:
+
+```
+H:
+[1]*Sx(1)*Sx(2)
+[1,1]*Sx(1)
+[1,0,1]*Sz(1)
+C:
+[1,0,0,1]*Sz(1)
+[1,0,0,0,1]*Sx(1)
+[1,0,0,0,1]*Sy(1)
+O:
+[1]*Sz(1)
+n:
+18
+
+```
+
+### 2. Compute Liouvillian layers
 
 ```sh
 ./build-release/main examples/Comm.txt \
     --memory-limit 8192 \
     --res-dir ./results
+
 ```
 
-Progress is written to **stderr**; the result directory (`./results/`) contains
-one sub-directory per computed commutator level.
+Progress is written to **stderr**; `./results/` stores one subdirectory per layer
+along with `<layer>/layer_meta.txt`.
 
-### 3. Compute moments
+### 3. Compute moments and autocorrelation overlaps
 
 ```sh
+# Squared norms ||L^n O||^2 (= even moments mu_{2n} for Hermitian closed systems):
 ./build-release/main momentum ./results
+
+# Direct autocorrelation overlaps (O | L^n O) for open/dissipative or closed systems:
+./build-release/main autocorr ./results
+
+# Evaluate a single specific layer only (e.g. layer 24):
+./build-release/main momentum ./results 24
+./build-release/main autocorr ./results 24
+
 ```
 
-Output is a Mathematica-ready list of polynomials in `h0`, `h1`, … printed to
-**stdout**.
+Output is printed to **stdout** in Wolfram Mathematica syntax. Note that for
+multi-term observables (such as energy or spin currents), `autocorr` also prints
+`autocorrNorm0 = (O | O)` so normalized moments $(O \mid \mathcal{L}^n O)/(O \mid O)$
+are obtained immediately.
 
 ### 4. Compute quench coefficients
 
 ```sh
 ./build-release/main quench ./results
+
 ```
 
-Output is a Mathematica-ready list of polynomials in `px`, `py`, `pz`, `h0`,
-`h1`, … (where `px`, `py`, `pz` track the number of σˣ, σʸ, σᶻ operators).
+Output is a Mathematica list of polynomials in `px`, `py`, `pz`, `h0`, `h1`, …
 
 ---
 
-## Advanced Workflows (v1.1)
+## Advanced Workflows (v1.1 – v1.2)
 
 ### Resuming from an existing layer (`--start-from-layer`)
 
-If a run was interrupted or you want to increase `n` in the input file without
-recomputing layers `1..K`, use `--start-from-layer K`:
+Resume an interrupted run or extend `n` starting directly from completed layer `K`:
 
 ```sh
 ./build-release/main examples/Comm.txt \
@@ -156,47 +197,44 @@ recomputing layers `1..K`, use `--start-from-layer K`:
 
 ```
 
-Starting with v1.1, each completed layer saves its metadata to
-`<layer>/layer_meta.txt`. For legacy directories created with v1.0, QCommute
-will automatically scan layer `K` in parallel, or you can supply the metadata
-from a previous log directly via `--layer-meta <O_size> <tableSize> <expRatio> <avgBytesPerHash>`.
+Metadata is loaded automatically from `<K>/layer_meta.txt` (or scanned in parallel
+for legacy v1.0 directories; explicit values can also be passed via
+`--layer-meta <O_size> <tableSize> <expRatio> <avgBytesPerHash>`).
 
-### Computing $(n+1)$-th layer statistics without disk storage (`next-layer-stats`)
+### Diskless $(n+1)$-th layer statistics in RAM (`next-layer-stats`)
 
-When layer $n+1$ is too large to store on disk (e.g. requiring >20 TB), you can
-compute its exact moment and/or quench polynomials (--stat all | momentum | quench) directly in RAM window-by-window:
+When layer $n+1$ is too large to store on disk, compute its exact statistics
+directly in RAM window-by-window (0 bytes of `.comm` storage, automatic per-window
+checkpoints in `./results/stats_layer_<n+1>/`):
 
 ```sh
-./build-release/main next-layer-stats examples/Comm.txt ./results 24 \ --stat all --memory-limit 950000 > stats_layer25.txt
+# Compute moment, quench, and autocorr together (or select one via --stat):
+./build-release/main next-layer-stats examples/Comm.txt ./results 24 \
+    --stat momentum --memory-limit 950000 > moment_25.txt
+
+# Single-pass O(1)-RAM evaluation of (O | L^{n+1} O) without hash-table allocation:
+./build-release/main next-layer-stats open_model.txt ./results 18 \
+    --stat autocorr > autocorr_19.txt
 
 ```
 
-Because identical Pauli strings always hash to the same bucket, all like terms
-within each hash window are completely combined in memory before accumulating
-their squared polynomials. Lightweight binary checkpoints (`window_<W>.chk`)
-are saved in `./results/stats_layer_25/` after every window so interrupted runs
-resume automatically.
-
 ### Extending quench coefficients for a $z$-polarized state (`quench-z`)
 
-For an initial product state polarized along the $z$-axis ($p_x = p_y = 0$),
-Pauli strings with too many $\sigma^x$ or $\sigma^y$ operators at layer
-$n_{\max} + k$ cannot contribute to the expectation value within the remaining
-$m - k$ steps. The `quench-z` sub-command exploits this elimination rule to
-compute $m$ additional quench coefficients beyond $n_{\max}$:
+For an uncorrelated initial state polarized along the $z$-axis ($p_x = p_y = 0$) in
+models where each Liouvillian step reduces $n_x$ and $n_y$ by at most $1$, `quench-z`
+prunes terms with $n_x > m - k$ or $n_y > m - k$ on the fly to compute $m$ additional
+quench coefficients beyond $n_{\max}$:
 
 ```sh
-./build-release/main quench-z examples/Comm.txt ./results 24 6 \
-    --memory-limit 900000 > quench_z_25_to_30.txt
+./build-release/main quench-z examples/Comm.txt ./results 24 4 \
+    --memory-limit 900000 > quench_z_25_to_28.txt
 
 ```
 
 ### Recovering missing blocks in a layer (`recover-layer`)
 
-If a layer directory has missing `.comm` block files (e.g. due to transient
-filesystem errors on an unsharded v1.0 directory), `recover-layer` identifies
-the missing blocks and recomputes **only** those blocks in a single pass over
-the previous layer:
+Recompute only missing or zero-sized `.comm` block files in `<LAYER>` in a single
+pass over `<LAYER - 1>`:
 
 ```sh
 ./build-release/main recover-layer examples/Comm.txt ./results 24 16635286208 48267883030
@@ -208,40 +246,29 @@ the previous layer:
 ## Command-Line Reference
 
 ```
-main [FILE] [OPTION]...                                             Compute nested commutators
-main momentum DIRECTORY [LAYER]                                     Compute moments (all layers or a single layer)
-main quench   DIRECTORY [LAYER]                                     Compute quench coefficients (all or single layer)
-main next-layer-stats FILE RES_DIR BASE_LAYER [OPTION]...           Compute layer (BASE_LAYER+1) stats in RAM
-main quench-z FILE RES_DIR N_MAX M [--memory-limit N] [--keep-temp] Compute M extra z-polarized quench coefficients
+main [FILE] [OPTION]...                                              Compute nested Liouvillian layers
+main momentum DIRECTORY [LAYER]                                      Compute squared norms (L^n O | L^n O)
+main autocorr DIRECTORY [LAYER] [--full-scan]                        Compute overlaps (O | L^n O)
+main quench   DIRECTORY [LAYER]                                      Compute quench polynomials
+main next-layer-stats FILE RES_DIR BASE_LAYER [OPTION]...            Compute layer (BASE_LAYER+1) stats in RAM
+main quench-z FILE RES_DIR N_MAX M [--memory-limit N] [--keep-temp]  Compute M extra z-quench coefficients
 main recover-layer FILE RES_DIR LAYER PREV_TABLE_SIZE CUR_TABLE_SIZE Recompute missing .comm blocks in LAYER
-main validate FILE1 FILE2                                           Check that two Pauli-string files match
-main --help                                                         Print help message and exit
-main --version                                                      Print version and licence information
+main validate FILE1 FILE2                                            Check that two Pauli-string files match
+main --help                                                          Print help message and exit
+main --version                                                       Print version and licence information
 
 ```
 
-### Options for the commutator computation
+### Options for the main computation
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--memory-limit N` | unlimited | Cap total RAM usage at N megabytes. When the working set exceeds this limit the computation is automatically split into disk-backed windows. |
-| `--res-dir DIRECTORY` | `./tmp` | Directory where commutator files are stored. |
-| `--start-from-layer K` | `0` | Resume computation starting from an already completed layer `K`. |
-| `--layer-meta O T E B` | auto | Explicitly provide `O_size`, `tableSize`, `expansionRatio`, and `avgBytesPerHash` when resuming from a v1.0 layer without `layer_meta.txt`. |
-| `--force` | off | Delete the contents of `--res-dir` (or incomplete target layer when resuming) before starting. |
-| `--text-output` | off | After computing, print the final commutator in human-readable form to stdout. Slow for large results. |
-
-### Enabling diagnostic output
-
-```sh
-meson setup --buildtype=debug -Ddebug_output=true build-debug
-ninja -C build-debug
-./build-debug/main examples/Comm.txt --memory-limit 8192 --res-dir ./results
-
-```
-
-Each computation window then prints `[DIAG]` lines with the slot range,
-estimated memory usage, and the adaptive bytes-per-hash value.
+| `--memory-limit N` | unlimited | Cap total RAM usage at N megabytes; splits large hash tables into disk-backed windows. |
+| `--res-dir DIRECTORY` | `./tmp` | Directory where computed layers are stored. |
+| `--start-from-layer K` | `0` | Resume computation starting from completed layer `K`. |
+| `--layer-meta O T E B` | auto | Provide `O_size`, `tableSize`, `expansionRatio`, and `avgBytesPerHash` explicitly. |
+| `--force` | off | Clear `--res-dir` (or incomplete target layer when resuming) before starting. |
+| `--text-output` | off | Print the final operator in human-readable format to stdout. |
 
 ---
 
@@ -249,65 +276,19 @@ estimated memory usage, and the adaptive bytes-per-hash value.
 
 ```
 QCommute/
-├── main.cpp                 Entry point; CLI sub-commands and window management
-├── Expression.h / .cpp      Pauli-string term: coefficient × i^k × ∏ σ_a(r)
-├── Poly.h / .cpp            Multivariate polynomial (compact packed encoding)
-├── Poly2.h / .cpp           Sparse polynomial (map-based; used for statistics)
-├── BigInt.h / .cpp          Arbitrary-precision integer (GMP wrapper)
-├── Sigma.h                  Lattice-site Pauli operator (template over D=1,2,3)
-├── SerializationHelpers.h / .cpp  Low-level byte-buffer I/O utilities
+├── main.cpp                       CLI sub-commands, windowing, sharding, and statistics
+├── Expression.h / .cpp            Pauli-string algebra, lazy polynomials, and Lindblad dissipator
+├── Poly.h / .cpp                  Multivariate polynomial (compact packed encoding)
+├── Poly2.h / .cpp                 Sparse map-based polynomial (Mathematica output & reductions)
+├── BigInt.h / .cpp                Arbitrary-precision integer (GMP wrapper)
+├── Sigma.h                        Lattice-site Pauli operator (template over D=1,2,3)
+├── SerializationHelpers.h / .cpp  Low-level little-endian byte-buffer I/O
 ├── examples/
-│   └── Comm.txt             2-D transverse-field Ising model example
-├── meson.build              Build definition
-└── meson_options.txt        Build options (e.g. debug_output)
+│   └── Comm.txt                   2-D transverse-field Ising model example
+├── meson.build                    Build definition
+└── meson_options.txt              Build options (e.g. debug_output)
 
 ```
-
----
-
-## How It Works
-
-1. **Input parsing** — H and O are read from the input file as lists of
-`Expression` objects.
-2. **Layer 0** — O is written to disk in blocks of 2048 terms
-(`BLOCK_SIZE`), sorted and deduplicated by Pauli string.
-3. **Layer k → k+1** — For every pair (H term, layer-k term), the commutator
-is computed symbolically and the resulting terms are inserted into an
-in-memory hash table, keyed by Pauli string. When two terms share the same
-Pauli string their polynomial coefficients are added. The hash table is
-then flushed to disk (automatically sharded into `shard_<N>/` subdirectories
-when the layer exceeds 4 million block files).
-4. **Memory management** — If `--memory-limit` is set, the hash table for
-layer k+1 is partitioned into *windows* of consecutive hash-bucket ranges.
-Each window is computed by a separate child process (via `fork`), so the OS
-reclaims memory automatically between windows.
-5. **Statistics** — The `momentum` and `quench` sub-commands read stored
-layers in parallel and accumulate the results into a `Poly2` polynomial,
-which is then printed in Mathematica syntax.
-
----
-
-## Contributing
-
-Contributions are welcome! Please open an issue or pull request on GitHub.
-
-### Building and running tests
-
-The `validate` sub-command can be used to compare two human-readable
-Pauli-string files:
-
-```sh
-./build-release/main validate reference.txt output.txt
-
-```
-
-### Code style
-
-* C++20, formatted roughly following the existing style (2-space indent, K&R
-braces for functions).
-* All user-visible strings and comments must be in **English**.
-* New public functions and classes should carry a Doxygen `/** … */` comment
-in the header explaining purpose, parameters, and any invariants.
 
 ---
 
