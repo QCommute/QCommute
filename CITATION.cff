@@ -9,8 +9,8 @@ authors:
   - family-names: "Khrushchev"
     given-names: "Viacheslav"
 title: "QCommute"
-version: "1.1"
-date-released: 2026-10-20
+version: "1.2"
+date-released: 2026-12-13
 url: "https://github.com/QCommute/QCommute"
 
 preferred-citation:
