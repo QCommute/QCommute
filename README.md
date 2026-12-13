@@ -14,7 +14,7 @@ $[H, [H, \ldots [H, O]\ldots]]$.
 From the resulting operator series, QCommute evaluates:
 - **squared norms / moments** $\|\mathcal{L}^n O\|^2 = (\mathcal{L}^n O \mid \mathcal{L}^n O)$ (equal to the even autocorrelation moments $\mu_{2n} = (O \mid \mathcal{L}^{2n} O)$ in Hermitian closed systems);
 - **direct autocorrelation moments** $(O \mid \mathcal{L}^n O)$ across both even and odd steps $n$ (essential for dissipative Lindblad dynamics and non-Hermitian observables);
-- **quench coefficients** $\operatorname{tr}(\rho_0 \mathcal{L}^n O)$ for translation-invariant product states, including extended sequences for $z$-polarized initial states and diskless in-RAM statistics for layer $n+1$.
+- **quench coefficients** $\mbox{tr}(\rho_0 \mathcal{L}^n O)$ for translation-invariant product states, including extended sequences for $z$-polarized initial states and diskless in-RAM statistics for layer $n+1$.
 
 The computation is:
 - **exact** — coefficients are multivariate polynomials in the coupling and dissipation constants with arbitrary-precision integer entries (GNU MP);
